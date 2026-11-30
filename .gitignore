@@ -1,0 +1,30 @@
+.env
+.venv/
+__pycache__/
+.pytest_cache/
+*.py[cod]
+.DS_Store
+.idea/
+.vscode/
+
+# Environments
+venv/
+.env
+__pycache__/
+*.pyc
+
+# IDEs
+.vscode/
+.idea/
+
+# Node
+node_modules/
+
+# Docker volumes & data
+data/
+neo4j_data/
+timescale_data/
+
+# OS Files
+.DS_Store
+Thumbs.db
