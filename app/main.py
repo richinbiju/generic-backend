@@ -26,6 +26,7 @@ app = FastAPI(
     description="Schema-free CRUD API for Neo4j nodes and relationships.",
     version="0.1.0",
     lifespan=lifespan,
+    debug=True
 )
 register_exception_handlers(app)
 

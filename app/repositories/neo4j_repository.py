@@ -36,25 +36,45 @@ class Neo4jRepository:
                 "FOR (n:GraphNode) REQUIRE n.id IS UNIQUE"
             ).consume()
 
-    def create_node(self, labels: list[str], properties: dict):
-        node_id = str(uuid4())
+    def create_node(self, labels: list[str], properties: dict, parent_id: str = None, relationship_type: str = None):
+        node_id = properties.pop("id", None)
+        if not node_id:
+            raise APIError(400, "missing_id", "An 'id' must be provided in properties")
+        
         label_clause = ":".join(f"`{label}`" for label in ["GraphNode", *labels])
-        query = f"CREATE (n:{label_clause}) SET n = $properties RETURN n"
         props = {**properties, "id": node_id}
+
         try:
             with self.driver.session(database=self.database) as session:
-                record = session.execute_write(
-                    lambda tx: tx.run(query, properties=props).single()
-                )
+                if parent_id and relationship_type:
+                    # Parent is source, new node is target
+                    query = (
+                        "MATCH (p:GraphNode {id: $parent_id}) "
+                        f"CREATE (p)-[r:`{relationship_type}`]->(n:{label_clause}) "
+                        "SET n = $props, r.id = randomUUID() "
+                        "RETURN n"
+                    )
+                    record = session.execute_write(
+                        lambda tx: tx.run(query, parent_id=parent_id, props=props).single()
+                    )
+                    if not record:
+                        raise APIError(404, "parent_not_found", f"Parent node '{parent_id}' not found")
+                else:
+                    # Standard creation (no parent)
+                    query = f"CREATE (n:{label_clause}) SET n = $props RETURN n"
+                    record = session.execute_write(
+                        lambda tx: tx.run(query, props=props).single()
+                    )
         except ConstraintError:
             raise APIError(409, "duplicate_node_id", "A node with this ID already exists")
+            
         return self._node_dict(record["n"])
 
     def get_node(self, node_id: str):
         with self.driver.session(database=self.database) as session:
             record = session.run(
                 "MATCH (n:GraphNode {id: $id}) RETURN n", id=node_id
-            ).single()
+            ).single() 
         if not record:
             raise APIError(404, "node_not_found", f"Node '{node_id}' was not found")
         return self._node_dict(record["n"])
@@ -103,7 +123,11 @@ class Neo4jRepository:
         return {"deleted": True, "id": node_id}
 
     def create_relationship(self, rel_type: str, source_id: str, target_id: str, properties: dict):
-        rel_id = str(uuid4())
+        # DELETE: rel_id = str(uuid4())
+        rel_id = properties.pop("id", None)
+        if not rel_id:
+            raise APIError(400, "missing_id", "An 'id' must be provided in properties")
+            
         query = (
             "MATCH (s:GraphNode {id: $source_id}), (t:GraphNode {id: $target_id}) "
             f"CREATE (s)-[r:`{rel_type}`]->(t) "

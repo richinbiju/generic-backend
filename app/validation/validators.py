@@ -5,8 +5,8 @@ from typing import Any
 from app.core.errors import APIError
 
 IDENTIFIER_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,63}$")
-RESERVED_NODE_PROPERTIES = {"id"}
-RESERVED_REL_PROPERTIES = {"id", "source_id", "target_id", "type"}
+RESERVED_NODE_PROPERTIES = set()
+RESERVED_REL_PROPERTIES = {"source_id", "target_id", "type"}
 MAX_PROPERTIES = 100
 MAX_STRING_LENGTH = 16_384
 
@@ -61,7 +61,7 @@ def validate_properties(
 ) -> dict[str, Any]:
     if len(properties) > MAX_PROPERTIES:
         raise ValueError(f"At most {MAX_PROPERTIES} properties are allowed")
-    reserved = reserved_keys if reserved_keys is not None else {"id"}
+    reserved = reserved_keys if reserved_keys is not None else set() # <--- Changed to set()
     for key, value in properties.items():
         if not isinstance(key, str) or not key or len(key) > 128:
             raise ValueError("Property names must be non-empty strings of at most 128 characters")

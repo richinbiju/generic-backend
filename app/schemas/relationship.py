@@ -26,7 +26,7 @@ class RelationshipCreate(APIModel):
     @field_validator("properties")
     @classmethod
     def properties_are_valid(cls, value):
-        return validate_properties(value, reserved_keys={"id", "source_id", "target_id", "type"})
+        return validate_properties(value, reserved_keys={"source_id", "target_id", "type"})
 
 
 class RelationshipPatch(APIModel):
@@ -35,4 +35,4 @@ class RelationshipPatch(APIModel):
     @field_validator("properties")
     @classmethod
     def properties_are_valid(cls, value):
-        return validate_properties(value, reserved_keys={"id", "source_id", "target_id", "type"})
+        return validate_properties(value, reserved_keys={"source_id", "target_id", "type"})
