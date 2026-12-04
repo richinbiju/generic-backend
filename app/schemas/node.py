@@ -34,4 +34,4 @@ class NodePatch(APIModel):
     @field_validator("properties")
     @classmethod
     def properties_are_valid(cls, value):
-        return validate_properties(value, reserved_keys=set())
+        return validate_properties(value, reserved_keys={"id"})

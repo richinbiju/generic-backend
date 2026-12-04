@@ -8,6 +8,7 @@ from app.api.v1.relationships import router as relationships_router
 from app.core.config import settings
 from app.core.database import close_driver, get_driver
 from app.core.errors import register_exception_handlers
+from app.api.v1.bulk import router as bulk_router
 
 
 @asynccontextmanager
@@ -33,3 +34,4 @@ register_exception_handlers(app)
 app.include_router(health_router, prefix="/api/v1")
 app.include_router(nodes_router, prefix="/api/v1")
 app.include_router(relationships_router, prefix="/api/v1")
+app.include_router(bulk_router, prefix="/api/v1")

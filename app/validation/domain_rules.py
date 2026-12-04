@@ -3,7 +3,8 @@ from fastapi import HTTPException
 # Defines allowed child nodes for a specific parent label and relationship type
 ALLOWED_HIERARCHY = {
     "Enterprise": {
-        "HAS_SITE": ["Site"]
+        "HAS_SITE": ["Site"],
+        "HAS_NETWORK": ["Network"]
     },
     "Site": {
         "HAS_FACILITY": ["Facility"], # Allows Equipment, Well, Pipeline, Area, System
@@ -13,8 +14,8 @@ ALLOWED_HIERARCHY = {
         "CONTAINS": ["Facility"]
     },
     "Facility": {
-        # A Facility can contain sub-components (Facility), Sensors, Ports, or Parameters
-        "HAS_SUBASSET": ["Facility", "Sensor", "Port"], 
+        "HAS_SUBASSET": ["Facility", "Sensor"],
+        "HAS_PORT": ["Port"],
         "HAS_PARAMETER": ["Parameter"]
     },
     "Sensor": {
@@ -55,3 +56,88 @@ def validate_hierarchy(parent_labels: list[str], relationship_type: str, child_l
         )
     
     return True
+
+ALLOWED_LABELS = {
+    "Enterprise", "Site", "Network", "Facility", 
+    "Equipment", "Well", "Pipeline", "System", "Area", 
+    "Sensor", "Port", "Property", "Parameter", "Document", "Event", "CML", "GLTFNode", "GraphNode"
+}
+
+REQUIRED_PROPERTIES = {
+    "Enterprise": ["id", "name"],
+    "Site": ["id", "name", "kind"],
+    "Network": ["id", "name"],
+    "Facility": ["id", "name", "kind"],
+    "Sensor": ["id", "name"],
+    "Port": ["id", "name"],
+    "Property": ["id", "tag_id", "unit"],
+    "Parameter": ["id", "name"],
+    "Document": ["id", "document_type", "revision", "status"],
+    "Event": ["id", "event_type", "status", "start_time"]
+}
+
+def validate_labels(labels: list[str]):
+    for label in labels:
+        if label not in ALLOWED_LABELS:
+            raise HTTPException(
+                status_code=400, 
+                detail=f"Label '{label}' is not allowed."
+            )
+
+def validate_required_properties(labels: list[str], properties: dict):
+    for label in labels:
+        if label in REQUIRED_PROPERTIES:
+            for req_prop in REQUIRED_PROPERTIES[label]:
+                if req_prop not in properties:
+                    raise HTTPException(
+                        status_code=400, 
+                        detail=f"Node with label '{label}' requires property '{req_prop}'."
+                    )
+
+# port to port connection
+def validate_relationship_endpoints(source_node: dict, target_node: dict, relationship_type: str):
+    source_labels = source_node["labels"]
+    target_labels = target_node["labels"]
+
+    if relationship_type == "DEPICTS":
+        if "Document" not in source_labels or "Facility" not in target_labels:
+            raise HTTPException(400, "DEPICTS must flow from Document to Facility.")
+    elif relationship_type == "HAS_DOCUMENT":
+        if "Site" not in source_labels or "Document" not in target_labels:
+            raise HTTPException(400, "HAS_DOCUMENT must flow from Site to Document.")
+
+    # Event rules
+    if relationship_type == "HAS_EVENT":
+        if "Facility" not in source_labels or "Event" not in target_labels:
+            raise HTTPException(400, "HAS_EVENT must flow from Facility to Event.")
+    elif relationship_type == "TRIGGERED":
+        if "Property" not in source_labels or "Event" not in target_labels:
+            raise HTTPException(400, "TRIGGERED must flow from Property to Event.")
+
+
+    if relationship_type == "CONNECTED_TO":
+        # 1. Must be Port to Port
+        if "Port" not in source_labels or "Port" not in target_labels:
+            raise HTTPException(
+                status_code=400,
+                detail="CONNECTED_TO relationships can only exist between Port nodes."
+            )
+        
+        # 2. Must be valid flow direction
+        source_dir = source_node["properties"].get("flow_direction")
+        target_dir = target_node["properties"].get("flow_direction")
+
+        if not source_dir or not target_dir:
+            raise HTTPException(
+                status_code=400,
+                detail="Both Ports must have a 'flow_direction' property (INLET, OUTLET, or BIDIRECTIONAL)."
+            )
+
+        valid_source = source_dir in ["OUTLET", "BIDIRECTIONAL"]
+        valid_target = target_dir in ["INLET", "BIDIRECTIONAL"]
+
+        if not valid_source or not valid_target:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Invalid flow: {source_dir} cannot connect to {target_dir}. Source must be OUTLET/BIDIRECTIONAL, Target must be INLET/BIDIRECTIONAL."
+            )
