@@ -280,23 +280,6 @@ class Neo4jRepository:
                     SET r.id = randomUUID()
                     """
                     tx.run(rel_query, relationships=group_rels).consume()
-                    
-                # Since we don't have APOC, we have to group by relationship type
-                rel_groups = {}
-                for rel in relationships:
-                    if rel["type"] not in rel_groups:
-                        rel_groups[rel["type"]] = []
-                    rel_groups[rel["type"]].append(rel)
-                
-                for rel_type, group_rels in rel_groups.items():
-                    rel_query = f"""
-                    UNWIND $relationships AS rel
-                    MATCH (s:GraphNode {{id: rel.source_id}})
-                    MATCH (t:GraphNode {{id: rel.target_id}})
-                    CREATE (s)-[r:{rel_type}]->(t)
-                    SET r = rel.properties
-                    """
-                    tx.run(rel_query, relationships=group_rels).consume()
 
             session.execute_write(work)
             
