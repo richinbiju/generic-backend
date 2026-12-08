@@ -1,7 +1,14 @@
 from app.repositories.neo4j_repository import Neo4jRepository
-from app.validation.domain_rules import validate_hierarchy
+from app.validation.domain_rules import (
+    validate_hierarchy, validate_labels, validate_required_properties,
+    validate_relationship_endpoints, validate_hierarchy_type,
+)
+from app.validation.validators import validate_identifier
 from app.core.errors import APIError
-from app.validation.domain_rules import validate_hierarchy, validate_labels, validate_required_properties, validate_relationship_endpoints
+
+# Relationship types that participate in the hierarchy (parent→child) rules
+_HIERARCHY_REL_TYPES = {"HAS_SITE", "HAS_NETWORK", "HAS_FACILITY", "CONTAINS", "HAS_SUBASSET",
+                        "HAS_PORT", "HAS_PARAMETER", "HAS_PROPERTY"}
 
 class GraphService:
     def __init__(self, repository: Neo4jRepository):
@@ -34,22 +41,12 @@ class GraphService:
             )
 
         # 1.5 Enforce Single Parent Rule (Node Creation)
-        if payload.parent_id and payload.relationship_type:
-            physical_rels = ['HAS_SITE', 'HAS_FACILITY', 'HAS_SUBASSET', 'CONTAINS']
-            with self.repository.driver.session(database=self.repository.database) as session:
-                result = session.run(
-                    "MATCH (p)-[r]->(c {id: $child_id}) "
-                    "WHERE type(r) IN $physical_rels "
-                    "RETURN count(r) AS count",
-                    child_id=payload.properties.get("id"),
-                    physical_rels=physical_rels
-                ).single()
-                if result["count"] > 0:
-                    raise APIError(
-                        400, 
-                        "multiple_parents", 
-                        f"Node already has a physical parent."
-                    )
+        # Validate hierarchy_type if provided
+        if payload.relationship_type:
+            if not payload.hierarchy_type:
+                raise APIError(400, "missing_hierarchy_type",
+                            "hierarchy_type is required when relationship_type is provided.")
+            validate_hierarchy_type(payload.relationship_type, payload.hierarchy_type)
 
         # 2. Validate Hierarchy
         if payload.parent_id and payload.relationship_type:
@@ -59,13 +56,14 @@ class GraphService:
                 raise APIError(404, "parent_not_found", f"Parent node '{payload.parent_id}' not found")
             
             parent_labels = parent_node["labels"]
-            validate_hierarchy(parent_labels, payload.relationship_type, payload.labels)
+            validate_hierarchy(parent_labels, payload.relationship_type, payload.labels, payload.hierarchy_type,)
 
         return self.repository.create_node(
             payload.labels, 
             payload.properties,
             payload.parent_id,
-            payload.relationship_type
+            payload.relationship_type,
+            payload.hierarchy_type,
         )
 
 
@@ -90,22 +88,41 @@ class GraphService:
             raise APIError(404, "endpoint_not_found", "Source or target node not found")
 
         # 1.5 Enforce Single Parent Rule (Relationship Creation)
-        physical_rels = ['HAS_SITE', 'HAS_FACILITY', 'HAS_SUBASSET', 'CONTAINS']
-        if payload.type in physical_rels:
+        # Enforce Single Parent per hierarchy_type (Relationship Creation)
+        # 1.5 Hierarchy-type validation + single-parent enforcement
+        h_type = payload.properties.get("hierarchy_type")
+
+        if payload.type in _HIERARCHY_REL_TYPES:
+            # Hierarchy relationships MUST declare a hierarchy_type
+            if h_type is None:
+                raise APIError(
+                    400, "missing_hierarchy_type",
+                    f"Relationship type '{payload.type}' requires a 'hierarchy_type' property.",
+                )
+            validate_hierarchy_type(payload.type, h_type)
+
+            validate_hierarchy(source_node["labels"], payload.type, target_node["labels"], h_type)
+
+            # Single-parent check per (child, hierarchy_type)
             with self.repository.driver.session(database=self.repository.database) as session:
                 result = session.run(
                     "MATCH (p)-[r]->(c {id: $child_id}) "
-                    "WHERE type(r) IN $physical_rels "
+                    "WHERE r.hierarchy_type = $h_type "
                     "RETURN count(r) AS count",
                     child_id=payload.target_id,
-                    physical_rels=physical_rels
+                    h_type=h_type,
                 ).single()
                 if result["count"] > 0:
                     raise APIError(
-                        400, 
-                        "multiple_parents", 
-                        f"Node '{payload.target_id}' already has a physical parent."
+                        400, "multiple_parents",
+                        f"Node already has a '{h_type}' parent.",
                     )
+        else:
+            # Non-hierarchy rel types: hierarchy_type is optional, but if given it must
+            # be valid for this rel type (validate_hierarchy_type allows [] for these,
+            # so any supplied value correctly fails).
+            if h_type is not None:
+                validate_hierarchy_type(payload.type, h_type)
 
         # 2. Validate endpoint rules
         validate_relationship_endpoints(source_node, target_node, payload.type)
@@ -129,16 +146,58 @@ class GraphService:
 
     # bulk import
     def bulk_import(self, payload):
-        # Convert Pydantic models to dictionaries for the repository
+        # 1. Validate nodes (labels + required properties) before insert
+        for node in payload.nodes:
+            validate_labels(node.labels)
+            validate_required_properties(node.labels, node.properties)
+
+        # 2. Validate relationships against domain rules before insert
+        #    We resolve endpoint labels by looking them up in the same payload first
+        #    (cheap), and fall back to the DB for endpoints not in this batch.
+        node_by_id = {n.id: {"labels": n.labels, "properties": n.properties} for n in payload.nodes}
+
+        for rel in payload.relationships:
+            # Identifier-level validation
+            validate_identifier(rel.type, "relationship type")
+
+            h_type = rel.properties.get("hierarchy_type")
+
+            # Hierarchy-type validation if provided
+            # Hierarchy relationships MUST declare a hierarchy_type
+            if rel.type in _HIERARCHY_REL_TYPES:
+                if h_type is None:
+                    raise APIError(
+                        400, "missing_hierarchy_type",
+                        f"Relationship type '{rel.type}' requires a 'hierarchy_type' property.",
+                    )
+                validate_hierarchy_type(rel.type, h_type)
+            elif h_type is not None:
+                # Non-hierarchy rel types: if provided, it must be valid for this type
+                validate_hierarchy_type(rel.type, h_type)
+
+            # Fetch endpoints (prefer in-payload, else DB)
+            source_node = node_by_id.get(rel.source_id)
+            if source_node is None:
+                source_node = self.repository.get_node(rel.source_id)
+            target_node = node_by_id.get(rel.target_id)
+            if target_node is None:
+                target_node = self.repository.get_node(rel.target_id)
+
+            # Domain endpoint rules (DEPICTS, CONNECTED_TO, etc.)
+            validate_relationship_endpoints(source_node, target_node, rel.type)
+
+            # Hierarchy structure rule, if this relationship is a hierarchy link
+            if rel.type in _HIERARCHY_REL_TYPES:
+                validate_hierarchy(source_node["labels"], rel.type, target_node["labels"], h_type)
+
+        # 3. Hand off to repository (bulk writer)
         nodes_data = [
-            {"id": n.id, "labels": n.labels, "properties": n.properties} 
+            {"id": n.id, "labels": n.labels, "properties": n.properties}
             for n in payload.nodes
         ]
         rels_data = [
-            {"type": r.type, "source_id": r.source_id, "target_id": r.target_id, "properties": r.properties} 
+            {"type": r.type, "source_id": r.source_id, "target_id": r.target_id,
+             "properties": r.properties}
             for r in payload.relationships
         ]
-        
-        # Note: Bulk import bypasses validation for speed. 
-        # Assume the input JSON has been pre-validated.
         return self.repository.bulk_import(nodes_data, rels_data)

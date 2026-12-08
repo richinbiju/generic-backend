@@ -1,3 +1,4 @@
+import re
 from uuid import uuid4
 from neo4j import Driver
 from neo4j.exceptions import ConstraintError
@@ -5,6 +6,10 @@ from neo4j.exceptions import ConstraintError
 from app.core.config import settings
 from app.core.errors import APIError
 
+def _normalize_id(node_id: str) -> str:
+    return node_id.strip().upper() if isinstance(node_id, str) else node_id
+
+_IDENT_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,63}$")
 
 class Neo4jRepository:
     def __init__(self, driver: Driver):
@@ -22,11 +27,11 @@ class Neo4jRepository:
     @staticmethod
     def _relationship_dict(rel, source, target):
         return {
-            "id": rel["id"],
+            "id": rel.get("id"),
             "type": rel.type,
-            "source_id": source["id"],
-            "target_id": target["id"],
-            "properties": {key: value for key, value in dict(rel).items() if key != "id"},
+            "source_id": source.get("id"),
+            "target_id": target.get("id"),
+            "properties": {k: v for k, v in dict(rel).items() if k != "id"},
         }
 
     def ensure_constraints(self):
@@ -56,41 +61,51 @@ class Neo4jRepository:
             session.run("CREATE INDEX sensor_tag_idx IF NOT EXISTS FOR (s:Sensor) ON (s.tag_id)").consume()
             session.run("CREATE INDEX event_status_idx IF NOT EXISTS FOR (ev:Event) ON (ev.status)").consume()
 
-    def create_node(self, labels: list[str], properties: dict, parent_id: str = None, relationship_type: str = None):
-        node_id = properties.pop("id", None)
+    def create_node(self, labels, properties, parent_id=None,
+                    relationship_type=None, hierarchy_type=None):
+        node_id = None
+        for key in list(properties.keys()):
+            if key.lower() == "id":
+                node_id = properties.pop(key); break
         if not node_id:
             raise APIError(400, "missing_id", "An 'id' must be provided in properties")
-        
-        label_clause = ":".join(f"`{label}`" for label in ["GraphNode", *labels])
+        node_id = _normalize_id(node_id)
+
+        label_clause = ":".join(f"`{l}`" for l in ["GraphNode", *labels])
         props = {**properties, "id": node_id}
 
         try:
             with self.driver.session(database=self.database) as session:
                 if parent_id and relationship_type:
-                    # Parent is source, new node is target
+                    parent_id = _normalize_id(parent_id)
+                    params = {"parent_id": parent_id, "props": props}
+                    if hierarchy_type:
+                        h_clause = " SET r.hierarchy_type = $hierarchy_type"
+                        params["hierarchy_type"] = hierarchy_type
+                    else:
+                        h_clause = ""
                     query = (
                         "MATCH (p:GraphNode {id: $parent_id}) "
                         f"CREATE (p)-[r:`{relationship_type}`]->(n:{label_clause}) "
-                        "SET n = $props, r.id = randomUUID() "
-                        "RETURN n"
+                        f"SET n = $props, r.id = randomUUID(){h_clause} RETURN n"
                     )
                     record = session.execute_write(
-                        lambda tx: tx.run(query, parent_id=parent_id, props=props).single()
+                        lambda tx: tx.run(query, **params).single()
                     )
                     if not record:
-                        raise APIError(404, "parent_not_found", f"Parent node '{parent_id}' not found")
+                        raise APIError(404, "parent_not_found", f"Parent '{parent_id}' not found")
                 else:
-                    # Standard creation (no parent)
-                    query = f"CREATE (n:{label_clause}) SET n = $props RETURN n"
                     record = session.execute_write(
-                        lambda tx: tx.run(query, props=props).single()
+                        lambda tx: tx.run(
+                            f"CREATE (n:{label_clause}) SET n = $props RETURN n", props=props
+                        ).single()
                     )
         except ConstraintError:
             raise APIError(409, "duplicate_node_id", "A node with this ID already exists")
-            
         return self._node_dict(record["n"])
 
     def get_node(self, node_id: str):
+        node_id = _normalize_id(node_id)
         with self.driver.session(database=self.database) as session:
             record = session.run(
                 "MATCH (n:GraphNode {id: $id}) RETURN n", id=node_id
@@ -108,6 +123,9 @@ class Neo4jRepository:
             return [self._node_dict(r["n"]) for r in records]
 
     def patch_node(self, node_id: str, properties: dict):
+        node_id = _normalize_id(node_id)
+        if "id" in properties:
+            raise APIError(400, "reserved_property", "'id' cannot be modified.")
         with self.driver.session(database=self.database) as session:
             record = session.execute_write(
                 lambda tx: tx.run(
@@ -120,6 +138,7 @@ class Neo4jRepository:
         return self._node_dict(record["n"])
 
     def delete_node(self, node_id: str):
+        node_id = _normalize_id(node_id)
         with self.driver.session(database=self.database) as session:
             def work(tx):
                 record = tx.run(
@@ -143,9 +162,10 @@ class Neo4jRepository:
         return {"deleted": True, "id": node_id}
 
     def create_relationship(self, rel_type: str, source_id: str, target_id: str, properties: dict):
-        from uuid import uuid4
+        source_id = _normalize_id(source_id)      # ← NEW
+        target_id = _normalize_id(target_id)
         rel_id = str(uuid4())
-        
+
         query = (
             "MATCH (s:GraphNode {id: $source_id}), (t:GraphNode {id: $target_id}) "
             f"CREATE (s)-[r:`{rel_type}`]->(t) "
@@ -153,11 +173,11 @@ class Neo4jRepository:
             "SET r.id = $rel_id "
             "RETURN r, s, t"
         )
-        props = {**properties}
         with self.driver.session(database=self.database) as session:
             record = session.execute_write(
                 lambda tx: tx.run(
-                    query, source_id=source_id, target_id=target_id, properties=props, rel_id=rel_id
+                    query, source_id=source_id, target_id=target_id,
+                    properties=properties, rel_id=rel_id
                 ).single()
             )
         if not record:
@@ -183,6 +203,7 @@ class Neo4jRepository:
         return self._relationship_dict(record["r"], record["s"], record["t"])
 
     def list_relationships(self, node_id: str, direction: str, limit: int, offset: int):
+        node_id = _normalize_id(node_id)
         patterns = {
             "outgoing": "(n)-[r]->(other)",
             "incoming": "(other)-[r]->(n)",
@@ -231,56 +252,49 @@ class Neo4jRepository:
         return {"deleted": True, "id": rel_id}
 
     def bulk_import(self, nodes: list, relationships: list):
-        node_query = """
-        UNWIND $nodes AS node
-        CREATE (n:GraphNode)
-        SET n = node.properties
-        SET n.id = node.id
-        FOREACH (label IN node.labels | SET n:$(label)) 
-        RETURN count(n)
-        """
-        # Note: Pure Cypher cannot dynamically add labels in a FOREACH.
-        # We have to group by label combinations and run multiple queries.
+        for node in nodes:
+            node["id"] = _normalize_id(node["id"])          # ← NEW
+        for rel in relationships:
+            rel["source_id"] = _normalize_id(rel["source_id"])  # ← NEW
+            rel["target_id"] = _normalize_id(rel["target_id"])  # ← NEW
         
-        # Group nodes by their label combinations
+        def _safe(tok: str, what: str) -> str:
+            if not isinstance(tok, str) or not _IDENT_RE.fullmatch(tok) or tok == "GraphNode":
+                raise APIError(400, "invalid_identifier", f"Invalid {what}: {tok!r}")
+            return tok
+
         label_groups = {}
         for node in nodes:
-            label_key = ":".join(node["labels"])
-            if label_key not in label_groups:
-                label_groups[label_key] = []
-            label_groups[label_key].append(node)
+            for lbl in node["labels"]:
+                _safe(lbl, "label")
+            label_groups.setdefault(":".join(node["labels"]), []).append(node)
 
         with self.driver.session(database=self.database) as session:
             def work(tx):
-                # 1. Create Nodes
                 for label_key, group_nodes in label_groups.items():
                     label_clause = f":{label_key}" if label_key else ""
-                    query = f"""
-                    UNWIND $nodes AS node
-                    CREATE (n:GraphNode{label_clause})
-                    SET n = node.properties
-                    SET n.id = node.id
-                    """
-                    tx.run(query, nodes=group_nodes).consume()
+                    tx.run(
+                        f"UNWIND $nodes AS node CREATE (n:GraphNode{label_clause}) "
+                        "SET n = node.properties SET n.id = node.id",
+                        nodes=group_nodes,
+                    ).consume()
 
-                # 2. Create Relationships
                 rel_groups = {}
                 for rel in relationships:
-                    if rel["type"] not in rel_groups:
-                        rel_groups[rel["type"]] = []
-                    rel_groups[rel["type"]].append(rel)
-                
+                    _safe(rel["type"], "relationship type")
+                    rel_groups.setdefault(rel["type"], []).append(rel)
+
                 for rel_type, group_rels in rel_groups.items():
-                    rel_query = f"""
-                    UNWIND $relationships AS rel
-                    MATCH (s:GraphNode {{id: rel.source_id}})
-                    MATCH (t:GraphNode {{id: rel.target_id}})
-                    CREATE (s)-[r:{rel_type}]->(t)
-                    SET r = rel.properties
-                    SET r.id = randomUUID()
-                    """
-                    tx.run(rel_query, relationships=group_rels).consume()
+                    tx.run(
+                        f"UNWIND $relationships AS rel "
+                        f"MATCH (s:GraphNode {{id: rel.source_id}}) "
+                        f"MATCH (t:GraphNode {{id: rel.target_id}}) "
+                        f"CREATE (s)-[r:`{rel_type}`]->(t) "
+                        "SET r = rel.properties SET r.id = randomUUID()",
+                        relationships=group_rels,
+                    ).consume()
 
             session.execute_write(work)
-            
-        return {"status": "success", "nodes_created": len(nodes), "relationships_created": len(relationships)}
+
+        return {"status": "success", "nodes_created": len(nodes),
+                "relationships_created": len(relationships)}

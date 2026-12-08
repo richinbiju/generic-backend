@@ -18,12 +18,36 @@ ALLOWED_HIERARCHY = {
         "HAS_PORT": ["Port"],
         "HAS_PARAMETER": ["Parameter"]
     },
+    "System": {
+        "HAS_FACILITY": ["Facility"],   # functional grouping only
+    },
     "Sensor": {
         "HAS_PROPERTY": ["Property"]
     }
 }
 
-def validate_hierarchy(parent_labels: list[str], relationship_type: str, child_labels: list[str]):
+# Valid hierarchy_type values per (parent_label, relationship_type).
+# If a parent/rel combo is absent here, hierarchy_type is not checked against the parent
+# (identifier-level validation still applies upstream via validate_hierarchy_type).
+ALLOWED_PARENT_HIERARCHY_TYPES = {
+    ("Enterprise", "HAS_SITE"):      {"physical", "functional"},
+    ("Enterprise", "HAS_NETWORK"):   {"network"},
+    ("Site",       "HAS_FACILITY"):  {"physical"},
+    ("Site",       "HAS_NETWORK"):   {"network"},
+    ("Network",    "CONTAINS"):      {"network"},
+    ("Facility",   "HAS_SUBASSET"):  {"physical"},
+    ("Facility",   "HAS_PORT"):      set(),
+    ("Facility",   "HAS_PARAMETER"): set(),
+    ("Sensor",     "HAS_PROPERTY"):  set(),
+    ("System",     "HAS_FACILITY"):  {"functional"},
+}
+
+def validate_hierarchy(
+    parent_labels: list[str],
+    relationship_type: str,
+    child_labels: list[str],
+    hierarchy_type: str | None = None,
+):
     # 1. Find the parent's primary label
     parent_type = None
     for p_label in parent_labels:
@@ -33,28 +57,45 @@ def validate_hierarchy(parent_labels: list[str], relationship_type: str, child_l
 
     if not parent_type:
         raise HTTPException(
-            status_code=400, 
+            status_code=400,
             detail=f"Parent node labels {parent_labels} cannot have children."
         )
 
     # 2. Check if relationship is allowed for this parent
     if relationship_type not in ALLOWED_HIERARCHY[parent_type]:
         raise HTTPException(
-            status_code=400, 
+            status_code=400,
             detail=f"Relationship '{relationship_type}' is not allowed for {parent_type}."
         )
 
     # 3. Check if the child node label is allowed for this relationship
     allowed_children = ALLOWED_HIERARCHY[parent_type][relationship_type]
-    
+
     is_valid_child = any(label in allowed_children for label in child_labels)
-    
+
     if not is_valid_child:
         raise HTTPException(
-            status_code=400, 
-            detail=f"Child labels {child_labels} are not allowed under {parent_type} via {relationship_type}. Allowed: {allowed_children}"
+            status_code=400,
+            detail=(
+                f"Child labels {child_labels} are not allowed under {parent_type} "
+                f"via {relationship_type}. Allowed: {allowed_children}"
+            )
         )
-    
+
+    # 4. If we have an explicit (parent, rel) entry and a hierarchy_type was supplied,
+    #    enforce that the value is one of the allowed values for this parent.
+    if hierarchy_type is not None:
+        allowed_h_types = ALLOWED_PARENT_HIERARCHY_TYPES.get((parent_type, relationship_type), set())
+        if hierarchy_type not in allowed_h_types:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"hierarchy_type '{hierarchy_type}' is not valid for "
+                    f"{parent_type} -[{relationship_type}]-> {child_labels}. "
+                    f"Allowed: {sorted(allowed_h_types) or 'none'}"
+                )
+            )
+
     return True
 
 ALLOWED_LABELS = {
@@ -141,3 +182,25 @@ def validate_relationship_endpoints(source_node: dict, target_node: dict, relati
                 status_code=400,
                 detail=f"Invalid flow: {source_dir} cannot connect to {target_dir}. Source must be OUTLET/BIDIRECTIONAL, Target must be INLET/BIDIRECTIONAL."
             )
+
+ALLOWED_HIERARCHY_TYPES = {
+    "HAS_FACILITY": ["physical", "functional"],
+    "CONTAINS": ["network"],
+    "HAS_SUBASSET": ["physical"],
+    "HAS_PORT": [],
+    "HAS_PROPERTY": [],
+    "HAS_PARAMETER": [],
+    "CONNECTED_TO": [],
+    "HAS_EVENT": [],
+    "DEPICTS": [],
+    "HAS_DOCUMENT": [],
+    "TRIGGERED": [],
+}
+
+def validate_hierarchy_type(relationship_type: str, hierarchy_type: str):
+    allowed = ALLOWED_HIERARCHY_TYPES.get(relationship_type)
+    if allowed is None:
+        raise HTTPException(400, f"Unknown relationship type '{relationship_type}'.")
+    if hierarchy_type not in allowed:
+        raise HTTPException(400, f"'{relationship_type}' cannot be '{hierarchy_type}'. Allowed: {allowed}")
+
