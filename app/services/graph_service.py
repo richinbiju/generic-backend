@@ -201,3 +201,14 @@ class GraphService:
             for r in payload.relationships
         ]
         return self.repository.bulk_import(nodes_data, rels_data)
+    
+    def get_full_graph(self):
+        return self.repository.get_full_graph()
+
+    def get_subgraph(self, node_id, payload):
+        return self.repository.get_subgraph(
+            node_id,
+            payload.relationship_type,
+            payload.depth,
+            payload.direction,
+        )

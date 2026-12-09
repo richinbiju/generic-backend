@@ -3,6 +3,8 @@ from fastapi import APIRouter, Depends, Query, status
 from app.api.v1.dependencies import get_graph_service
 from app.schemas.node import NodeCreate, NodePatch
 from app.services.graph_service import GraphService
+from app.schemas.graph import SubgraphRequest, GraphResponse
+
 
 router = APIRouter(prefix="/nodes", tags=["nodes"])
 
@@ -11,6 +13,18 @@ router = APIRouter(prefix="/nodes", tags=["nodes"])
 def create_node(payload: NodeCreate, service: GraphService = Depends(get_graph_service)):
     return service.create_node(payload)
 
+@router.get("/graph", response_model=GraphResponse)
+def get_full_graph(service: GraphService = Depends(get_graph_service)):
+    return service.get_full_graph()
+
+
+@router.post("/{node_id}/subgraph", response_model=GraphResponse)
+def get_subgraph(
+    node_id: str,
+    payload: SubgraphRequest,
+    service: GraphService = Depends(get_graph_service),
+):
+    return service.get_subgraph(node_id, payload)
 
 @router.get("")
 def list_nodes(
@@ -35,3 +49,5 @@ def patch_node(node_id: str, payload: NodePatch,
 @router.delete("/{node_id}")
 def delete_node(node_id: str, service: GraphService = Depends(get_graph_service)):
     return service.delete_node(node_id)
+
+

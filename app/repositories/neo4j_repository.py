@@ -262,7 +262,7 @@ class Neo4jRepository:
             if not isinstance(tok, str) or not _IDENT_RE.fullmatch(tok) or tok == "GraphNode":
                 raise APIError(400, "invalid_identifier", f"Invalid {what}: {tok!r}")
             return tok
-
+    
         label_groups = {}
         for node in nodes:
             for lbl in node["labels"]:
@@ -298,3 +298,74 @@ class Neo4jRepository:
 
         return {"status": "success", "nodes_created": len(nodes),
                 "relationships_created": len(relationships)}
+
+    def get_full_graph(self):
+        with self.driver.session(database=self.database) as session:
+            node_records = session.run(
+                "MATCH (n:GraphNode) RETURN n"
+            )
+            nodes = [self._node_dict(r["n"]) for r in node_records]
+
+            rel_records = session.run(
+                "MATCH (s:GraphNode)-[r]->(t:GraphNode) "
+                "RETURN r, s, t"
+            )
+            relationships = [
+                self._relationship_dict(r["r"], r["s"], r["t"]) for r in rel_records
+            ]
+
+        return {"nodes": nodes, "relationships": relationships}
+
+    def get_subgraph(self, node_id: str, relationship_type: str, depth: int, direction: str):
+        node_id = _normalize_id(node_id)
+        if not _IDENT_RE.fullmatch(relationship_type):
+            raise APIError(400, "invalid_identifier",
+                           f"Invalid relationship_type: {relationship_type!r}")
+
+        arrow = {
+            "outgoing": f"(start)-[:`{relationship_type}`*1..{depth}]->(m)",
+            "incoming": f"(start)<-[:`{relationship_type}`*1..{depth}]-(m)",
+            "both":     f"(start)-[:`{relationship_type}`*1..{depth}]-(m)",
+        }[direction]
+
+        with self.driver.session(database=self.database) as session:
+            exists = session.run(
+                "MATCH (n:GraphNode {id: $id}) RETURN n", id=node_id
+            ).single()
+            if not exists:
+                raise APIError(404, "node_not_found", f"Node '{node_id}' was not found")
+
+            nodes_query = (
+                "MATCH (start:GraphNode {id: $id}) "
+                f"MATCH {arrow} "
+                "WITH DISTINCT m "
+                "RETURN m"
+            )
+            rels_query = (
+                "MATCH (start:GraphNode {id: $id}) "
+                f"MATCH {arrow} "
+                "WITH DISTINCT m "
+                "MATCH (m)-[r]->(t:GraphNode) "
+                "WHERE t IN collect(m) OR t.id = $id "
+                "RETURN DISTINCT r, startNode(r) AS s, endNode(r) AS t"
+            )
+            # simpler: include start node
+            nodes = [self._node_dict(r["m"]) for r in session.run(nodes_query, id=node_id)]
+            start_node = session.run(
+                "MATCH (n:GraphNode {id: $id}) RETURN n", id=node_id
+            ).single()["n"]
+            nodes.insert(0, self._node_dict(start_node))
+
+            # collect all relationships among the collected nodes
+            ids = [n["id"] for n in nodes]
+            rel_query = (
+                "MATCH (s:GraphNode)-[r]->(t:GraphNode) "
+                "WHERE s.id IN $ids AND t.id IN $ids "
+                "RETURN r, s, t"
+            )
+            relationships = [
+                self._relationship_dict(r["r"], r["s"], r["t"])
+                for r in session.run(rel_query, ids=ids)
+            ]
+
+        return {"nodes": nodes, "relationships": relationships}

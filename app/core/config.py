@@ -8,6 +8,16 @@ class Settings(BaseSettings):
     neo4j_database: str = "neo4j"
     api_prefix: str = "/api/v1"
 
+    pg_host: str = "timescaledb"
+    pg_port: int = 5432
+    pg_user: str = "postgres"
+    pg_password: str = "postgres"
+    pg_db: str = "telemetry"
+
+    kafka_bootstrap: str = "kafka:9092"
+    kafka_topic: str = "telemetry"
+    kafka_group_id: str = "telemetry-writer"
+
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
 
