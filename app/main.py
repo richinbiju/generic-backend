@@ -14,6 +14,7 @@ from app.core.database import (
 from app.core.errors import register_exception_handlers
 from app.core.kafka import start_consumer, stop_consumer
 
+from app.api.v1.nlp import router as nlp_router
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
@@ -47,3 +48,4 @@ app.include_router(nodes_router, prefix="/api/v1")
 app.include_router(relationships_router, prefix="/api/v1")
 app.include_router(bulk_router, prefix="/api/v1")
 app.include_router(telemetry_router, prefix="/api/v1")
+app.include_router(nlp_router, prefix="/api/v1")

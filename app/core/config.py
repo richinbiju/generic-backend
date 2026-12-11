@@ -18,6 +18,9 @@ class Settings(BaseSettings):
     kafka_topic: str = "telemetry"
     kafka_group_id: str = "telemetry-writer"
 
+    ollama_base_url: str = "http://ollama:11434"
+    ollama_model: str = "llama3.2"
+
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
 

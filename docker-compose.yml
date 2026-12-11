@@ -38,6 +38,8 @@ services:
         condition: service_healthy
       kafka:
         condition: service_healthy
+      ollama:
+        condition: service_started
 
   timescaledb:
     image: timescale/timescaledb:latest-pg16
@@ -86,9 +88,20 @@ services:
       retries: 10
       start_period: 30s
 
+  ollama:
+    image: ollama/ollama:latest
+    container_name: oil-ollama
+    restart: unless-stopped
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+    networks:
+      - default
 
 volumes:
   neo4j_data:
   neo4j_logs:
   timescale_data:
   kafka_data:
+  ollama_data:
