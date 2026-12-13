@@ -11,7 +11,6 @@ class TelemetryReading(BaseModel):
 
 class TagSeries(BaseModel):
     tag_id: str
-    source_id: str
     unit: Optional[str]
     measurement: Optional[str]
     series: list[TelemetryReading]
@@ -27,7 +26,6 @@ class AssetTelemetryResponse(BaseModel):
 
 class TelemetryIngestItem(BaseModel):
     tag_id: str
-    source_id: str
     value: float
     quality: str = "GOOD"
     time: Optional[datetime] = None

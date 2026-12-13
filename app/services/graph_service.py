@@ -7,8 +7,11 @@ from app.validation.validators import validate_identifier
 from app.core.errors import APIError
 
 # Relationship types that participate in the hierarchy (parent→child) rules
-_HIERARCHY_REL_TYPES = {"HAS_SITE", "HAS_NETWORK", "HAS_FACILITY", "CONTAINS", "HAS_SUBASSET",
-                        "HAS_PORT", "HAS_PARAMETER", "HAS_PROPERTY"}
+# Only relationships that participate in the physical/functional/network hierarchy.
+# Structural relationships (HAS_PROPERTY, HAS_PARAMETER, HAS_PORT) do NOT require a hierarchy_type.
+_HIERARCHY_REL_TYPES = {
+    "HAS_SITE", "HAS_NETWORK", "HAS_FACILITY", "CONTAINS", "HAS_SUBASSET",
+}
 
 class GraphService:
     def __init__(self, repository: Neo4jRepository):

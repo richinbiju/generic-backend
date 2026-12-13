@@ -52,7 +52,7 @@ class Neo4jRepository:
             session.run("CREATE CONSTRAINT event_id_unique IF NOT EXISTS FOR (ev:Event) REQUIRE ev.id IS UNIQUE").consume()
 
             # 3. Domain-Specific Indexes
-            session.run("CREATE INDEX property_tag_lookup IF NOT EXISTS FOR (pr:Property) ON (pr.tag_id, pr.source_id, pr.status)").consume()
+            session.run("CREATE INDEX property_tag_lookup IF NOT EXISTS FOR (pr:Property) ON (pr.tag_id, pr.status)").consume()
             session.run("CREATE INDEX facility_kind_idx IF NOT EXISTS FOR (f:Facility) ON (f.kind, f.sub_kind)").consume()
             session.run("CREATE INDEX event_time_idx IF NOT EXISTS FOR (ev:Event) ON (ev.start_time, ev.status)").consume()
 

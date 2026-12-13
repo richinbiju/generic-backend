@@ -8,8 +8,7 @@ from app.validation.validators import validate_identifier, validate_properties
 # Mirror of app.services.graph_service._HIERARCHY_REL_TYPES.
 # Kept local so schemas don't depend on services (would be a layering inversion).
 _HIERARCHY_REL_TYPES = {
-    "HAS_SITE", "HAS_NETWORK", "HAS_FACILITY", "CONTAINS",
-    "HAS_SUBASSET", "HAS_PORT", "HAS_PARAMETER", "HAS_PROPERTY",
+    "HAS_SITE", "HAS_NETWORK", "HAS_FACILITY", "CONTAINS", "HAS_SUBASSET",
 }
 
 

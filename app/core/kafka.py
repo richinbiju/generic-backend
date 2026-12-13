@@ -38,11 +38,10 @@ async def _consume_loop():
             try:
                 payload = json.loads(msg.value.decode("utf-8"))
                 batch.append({
-                    "tag_id":    payload["tag_id"],
-                    "source_id": payload["source_id"],
-                    "value":     float(payload["value"]),
-                    "quality":   payload.get("quality", "GOOD"),
-                    "time":      payload.get("time"),
+                    "tag_id":  payload["tag_id"],
+                    "value":   float(payload["value"]),
+                    "quality": payload.get("quality", "GOOD"),
+                    "time":    payload.get("time"),
                 })
             except Exception as e:
                 logger.warning(f"Bad message dropped: {e}")
