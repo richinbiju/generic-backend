@@ -98,6 +98,16 @@ services:
       - ollama_data:/root/.ollama
     networks:
       - default
+    environment:
+      # --- Memory & Context ---
+      - OLLAMA_CONTEXT_LENGTH=2048          # Your NLP prompts are short; 2048 is plenty
+      - OLLAMA_KV_CACHE_TYPE=q8_0           # Halves KV cache memory vs f16, negligible quality loss [citation:3]
+      - OLLAMA_FLASH_ATTENTION=1            # Reduces peak memory during inference [citation:3]
+      
+      # --- Concurrency & Keep-Alive ---
+      - OLLAMA_NUM_PARALLEL=1               # Single user, serial requests. Prevents KV cache multiplication [citation:2][citation:12]
+      - OLLAMA_MAX_LOADED_MODELS=1          # Only one model needed (llama3.2)
+      - OLLAMA_KEEP_ALIVE=30m               # Keep model warm for 30 min after last request; avoids cold reload [citation:2][citation:12]
 
 volumes:
   neo4j_data:
